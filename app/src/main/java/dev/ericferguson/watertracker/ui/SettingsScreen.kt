@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -55,7 +54,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ericferguson.watertracker.R
+import dev.ericferguson.watertracker.data.QuickAdd
 import dev.ericferguson.watertracker.data.ReminderSettings
+import dev.ericferguson.watertracker.data.TimeFormat
 import dev.ericferguson.watertracker.data.VolumeUnit
 import dev.ericferguson.watertracker.reminders.Pace
 import dev.ericferguson.watertracker.reminders.ReminderSchedule
@@ -64,9 +65,6 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-
-private val timeFormatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 
 /**
  * Stateful entry point. Handles the Android 13+ notification permission and the file pickers
@@ -129,6 +127,10 @@ fun SettingsScreen(
         onSetBedTime = viewModel::setBedTime,
         onSetWidgetFirstMl = viewModel::setWidgetFirstMl,
         onSetWidgetSecondMl = viewModel::setWidgetSecondMl,
+        onSetQuickAddMl = viewModel::setQuickAddMl,
+        onAddQuickAddMl = viewModel::addQuickAddMl,
+        onRemoveQuickAdd = viewModel::removeQuickAdd,
+        onSetTimeFormat = viewModel::setTimeFormat,
         onExport = { exportLauncher.launch("water-tracker-${LocalDate.now()}.csv") },
         // Match any type: file managers label .csv files inconsistently.
         onImport = { importLauncher.launch(arrayOf("*/*")) },
@@ -150,6 +152,10 @@ fun SettingsContent(
     onSetBedTime: (LocalTime) -> Unit,
     onSetWidgetFirstMl: (Int) -> Unit,
     onSetWidgetSecondMl: (Int) -> Unit,
+    onSetQuickAddMl: (index: Int, ml: Int) -> Unit,
+    onAddQuickAddMl: (Int) -> Unit,
+    onRemoveQuickAdd: (index: Int) -> Unit,
+    onSetTimeFormat: (TimeFormat) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
 ) {
@@ -158,8 +164,12 @@ fun SettingsContent(
     var showBedDialog by rememberSaveable { mutableStateOf(false) }
     var showWidgetFirstDialog by rememberSaveable { mutableStateOf(false) }
     var showWidgetSecondDialog by rememberSaveable { mutableStateOf(false) }
+    // Which quick-add button is being edited; NEW_QUICK_ADD for a new one, null for none.
+    var editingQuickAdd by rememberSaveable { mutableStateOf<Int?>(null) }
     val reminders = state.reminders
     val unit = state.unit
+    val timeFormatter = rememberTimeFormatter(state.timeFormat)
+    val use24Hour = is24Hour(state.timeFormat)
 
     Scaffold(
         topBar = {
@@ -198,11 +208,64 @@ fun SettingsContent(
             }
             HorizontalDivider()
 
+            SectionHeader("Time format")
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                TimeFormat.entries.forEachIndexed { index, option ->
+                    SegmentedButton(
+                        selected = state.timeFormat == option,
+                        onClick = { onSetTimeFormat(option) },
+                        shape = SegmentedButtonDefaults.itemShape(index, TimeFormat.entries.size),
+                    ) {
+                        Text(option.label, maxLines = 1)
+                    }
+                }
+            }
+            HorizontalDivider()
+
             SectionHeader("Goal")
             ListItem(
                 headlineContent = { Text("Daily goal") },
                 supportingContent = { Text(unit.format(state.goalMl)) },
                 modifier = Modifier.clickable { showGoalDialog = true },
+            )
+            HorizontalDivider()
+
+            SectionHeader("Quick-add buttons")
+            state.quickAddMl.forEachIndexed { index, ml ->
+                ListItem(
+                    headlineContent = { Text(unit.format(ml)) },
+                    trailingContent = if (state.quickAddMl.size > QuickAdd.MIN_BUTTONS) {
+                        {
+                            IconButton(onClick = { onRemoveQuickAdd(index) }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_delete),
+                                    contentDescription = "Remove ${unit.format(ml)} button",
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.clickable { editingQuickAdd = index },
+                )
+            }
+            if (state.quickAddMl.size < QuickAdd.MAX_BUTTONS) {
+                ListItem(
+                    headlineContent = { Text("Add button") },
+                    leadingContent = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
+                    modifier = Modifier.clickable { editingQuickAdd = NEW_QUICK_ADD },
+                )
+            }
+            Text(
+                text = "The buttons on the Today screen. Tap one to change it; you can have " +
+                    "${QuickAdd.MIN_BUTTONS} to ${QuickAdd.MAX_BUTTONS}. Switching units resets them.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
             HorizontalDivider()
 
@@ -231,7 +294,7 @@ fun SettingsContent(
                 modifier = Modifier.clickable { showBedDialog = true },
             )
             Text(
-                text = reminderExplanation(state),
+                text = reminderExplanation(state, timeFormatter),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -282,6 +345,21 @@ fun SettingsContent(
             onDismiss = { showGoalDialog = false },
         )
     }
+    editingQuickAdd?.let { index ->
+        val isNew = index == NEW_QUICK_ADD
+        AmountDialog(
+            title = if (isNew) "New quick-add button" else "Quick-add button",
+            initialValue = if (isNew) "" else unit.fromMl(state.quickAddMl[index]).toString(),
+            unit = unit,
+            range = unit.drinkRange,
+            confirmLabel = if (isNew) "Add" else "Save",
+            onConfirm = { amount ->
+                if (isNew) onAddQuickAddMl(unit.toMl(amount)) else onSetQuickAddMl(index, unit.toMl(amount))
+                editingQuickAdd = null
+            },
+            onDismiss = { editingQuickAdd = null },
+        )
+    }
     if (showWidgetFirstDialog) {
         AmountDialog(
             title = "Left widget button",
@@ -308,6 +386,7 @@ fun SettingsContent(
         TimeDialog(
             title = "Wake up",
             initialTime = reminders.wakeTime,
+            is24Hour = use24Hour,
             errorFor = { wake ->
                 if (ReminderSchedule.isValidWindow(wake, reminders.bedTime)) null
                 else "Must be at least 3 hours before bedtime (${timeFormatter.format(reminders.bedTime)})."
@@ -320,6 +399,7 @@ fun SettingsContent(
         TimeDialog(
             title = "Bedtime",
             initialTime = reminders.bedTime,
+            is24Hour = use24Hour,
             errorFor = { bed ->
                 if (ReminderSchedule.isValidWindow(reminders.wakeTime, bed)) null
                 else "Must be at least 3 hours after wake-up (${timeFormatter.format(reminders.wakeTime)})" +
@@ -331,7 +411,9 @@ fun SettingsContent(
     }
 }
 
-private fun reminderExplanation(state: SettingsUiState): String {
+private const val NEW_QUICK_ADD = -1
+
+private fun reminderExplanation(state: SettingsUiState, timeFormatter: DateTimeFormatter): String {
     val checks = state.checkTimes.joinToString { timeFormatter.format(it) }
     return "Checks at $checks. You'll get a reminder if you're 10% of your goal " +
         "(${state.unit.format(Pace.behindThreshold(state.goalMl))}) or more behind pace. The pace aims for your full goal " +
@@ -374,15 +456,15 @@ private fun NotificationWarning(onOpenNotificationSettings: () -> Unit) {
 private fun TimeDialog(
     title: String,
     initialTime: LocalTime,
+    is24Hour: Boolean,
     errorFor: (LocalTime) -> String?,
     onConfirm: (LocalTime) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
     val pickerState = rememberTimePickerState(
         initialHour = initialTime.hour,
         initialMinute = initialTime.minute,
-        is24Hour = DateFormat.is24HourFormat(context),
+        is24Hour = is24Hour,
     )
     val picked = LocalTime.of(pickerState.hour, pickerState.minute)
     val error = errorFor(picked)
@@ -428,6 +510,10 @@ private fun SettingsContentPreview() {
             onSetBedTime = {},
             onSetWidgetFirstMl = {},
             onSetWidgetSecondMl = {},
+            onSetQuickAddMl = { _, _ -> },
+            onAddQuickAddMl = {},
+            onRemoveQuickAdd = {},
+            onSetTimeFormat = {},
             onExport = {},
             onImport = {},
         )

@@ -8,8 +8,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.ericferguson.watertracker.WaterTrackerApp
 import dev.ericferguson.watertracker.data.DrinkBackup
+import dev.ericferguson.watertracker.data.QuickAdd
 import dev.ericferguson.watertracker.data.ReminderSettings
 import dev.ericferguson.watertracker.data.SettingsRepository
+import dev.ericferguson.watertracker.data.TimeFormat
 import dev.ericferguson.watertracker.data.VolumeUnit
 import dev.ericferguson.watertracker.data.WidgetButtons
 import dev.ericferguson.watertracker.reminders.ReminderManager
@@ -28,6 +30,9 @@ data class SettingsUiState(
     val goalMl: Int = VolumeUnit.OZ.defaultGoalMl,
     val reminders: ReminderSettings = ReminderSettings(),
     val widgetButtons: WidgetButtons = VolumeUnit.OZ.defaultWidgetButtonsMl,
+    /** The quick-add buttons on Today, in ml. */
+    val quickAddMl: List<Int> = QuickAdd.defaultsMl(VolumeUnit.OZ),
+    val timeFormat: TimeFormat = TimeFormat.SYSTEM,
 ) {
     val checkTimes: List<LocalTime>
         get() = ReminderSchedule.checkTimes(reminders.wakeTime, reminders.bedTime)
@@ -44,8 +49,10 @@ class SettingsViewModel(
         settingsRepository.dailyGoalMl,
         settingsRepository.reminderSettings,
         settingsRepository.widgetButtons,
-        ::SettingsUiState,
-    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
+        combine(settingsRepository.quickAddMl, settingsRepository.timeFormat, ::Pair),
+    ) { unit, goalMl, reminders, widgetButtons, (quickAddMl, timeFormat) ->
+        SettingsUiState(unit, goalMl, reminders, widgetButtons, quickAddMl, timeFormat)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     fun setUnit(unit: VolumeUnit) {
         viewModelScope.launch { settingsRepository.setUnit(unit) }
@@ -61,6 +68,20 @@ class SettingsViewModel(
 
     fun setWidgetSecondMl(ml: Int) {
         viewModelScope.launch { settingsRepository.setWidgetSecondMl(ml) }
+    }
+
+    fun setQuickAddMl(index: Int, ml: Int) = updateQuickAdd { QuickAdd.replace(it, index, ml) }
+
+    fun addQuickAddMl(ml: Int) = updateQuickAdd { QuickAdd.add(it, ml) }
+
+    fun removeQuickAdd(index: Int) = updateQuickAdd { QuickAdd.remove(it, index) }
+
+    private fun updateQuickAdd(transform: (List<Int>) -> List<Int>) {
+        viewModelScope.launch { settingsRepository.updateQuickAddMl(transform) }
+    }
+
+    fun setTimeFormat(format: TimeFormat) {
+        viewModelScope.launch { settingsRepository.setTimeFormat(format) }
     }
 
     fun setRemindersEnabled(enabled: Boolean) = updateReminders { settingsRepository.setRemindersEnabled(enabled) }

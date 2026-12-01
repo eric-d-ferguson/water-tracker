@@ -57,7 +57,6 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -120,6 +119,7 @@ fun TodayContent(
     onOpenSettings: () -> Unit,
 ) {
     var showCustomDialog by rememberSaveable { mutableStateOf(false) }
+    val timeFormatter = rememberTimeFormatter(state.timeFormat)
 
     Scaffold(
         topBar = {
@@ -173,7 +173,12 @@ fun TodayContent(
                 }
             }
             item {
-                QuickAddButtons(unit = state.unit, onAdd = onAdd, onCustom = { showCustomDialog = true })
+                QuickAddButtons(
+                    amountsMl = state.quickAddMl,
+                    unit = state.unit,
+                    onAdd = onAdd,
+                    onCustom = { showCustomDialog = true },
+                )
             }
             item {
                 Text(
@@ -192,7 +197,7 @@ fun TodayContent(
                 }
             }
             items(state.drinks, key = { it.id }) { drink ->
-                DrinkRow(drink = drink, unit = state.unit, onRemove = { onRemove(drink.id) })
+                DrinkRow(drink = drink, unit = state.unit, timeFormatter = timeFormatter, onRemove = { onRemove(drink.id) })
                 HorizontalDivider()
             }
         }
@@ -275,16 +280,16 @@ private fun ProgressRing(
 }
 
 @Composable
-private fun QuickAddButtons(unit: VolumeUnit, onAdd: (Int) -> Unit, onCustom: () -> Unit) {
+private fun QuickAddButtons(amountsMl: List<Int>, unit: VolumeUnit, onAdd: (Int) -> Unit, onCustom: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            unit.quickAdd.forEach { amount ->
+            amountsMl.forEach { ml ->
                 FilledTonalButton(
-                    onClick = { onAdd(unit.toMl(amount)) },
+                    onClick = { onAdd(ml) },
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp),
                 ) {
-                    Text("+$amount")
+                    Text("+${unit.fromMl(ml)}", maxLines = 1)
                 }
             }
         }
@@ -294,10 +299,8 @@ private fun QuickAddButtons(unit: VolumeUnit, onAdd: (Int) -> Unit, onCustom: ()
     }
 }
 
-private val timeFormatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-
 @Composable
-private fun DrinkRow(drink: Drink, unit: VolumeUnit, onRemove: () -> Unit) {
+private fun DrinkRow(drink: Drink, unit: VolumeUnit, timeFormatter: DateTimeFormatter, onRemove: () -> Unit) {
     val time = Instant.ofEpochMilli(drink.timestampMillis).atZone(ZoneId.systemDefault()).toLocalTime()
     ListItem(
         headlineContent = { Text(unit.format(drink.amountMl)) },

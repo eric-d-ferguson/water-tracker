@@ -8,7 +8,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.ericferguson.watertracker.WaterTrackerApp
 import dev.ericferguson.watertracker.data.Drink
 import dev.ericferguson.watertracker.data.DrinkRepository
+import dev.ericferguson.watertracker.data.QuickAdd
+import dev.ericferguson.watertracker.data.ReminderSettings
 import dev.ericferguson.watertracker.data.SettingsRepository
+import dev.ericferguson.watertracker.data.TimeFormat
 import dev.ericferguson.watertracker.data.VolumeUnit
 import dev.ericferguson.watertracker.reminders.paceTargetIfBehind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,6 +35,9 @@ data class TodayUiState(
     val unit: VolumeUnit = VolumeUnit.OZ,
     /** Where the pace says you should be, only when you're far enough behind to show it. */
     val paceTargetMl: Int? = null,
+    /** The quick-add buttons, in ml. */
+    val quickAddMl: List<Int> = QuickAdd.defaultsMl(VolumeUnit.OZ),
+    val timeFormat: TimeFormat = TimeFormat.SYSTEM,
 ) {
     val totalMl: Int get() = drinks.sumOf { it.amountMl }
     val goalMet: Boolean get() = unit.isGoalMet(totalMl, goalMl)
@@ -64,17 +70,32 @@ class TodayViewModel(
         }
     }
 
+    private data class Prefs(
+        val goalMl: Int,
+        val unit: VolumeUnit,
+        val reminders: ReminderSettings,
+        val quickAddMl: List<Int>,
+        val timeFormat: TimeFormat,
+    )
+
+    private val prefs: Flow<Prefs> = combine(
+        settingsRepository.dailyGoalMl,
+        settingsRepository.unit,
+        settingsRepository.reminderSettings,
+        settingsRepository.quickAddMl,
+        settingsRepository.timeFormat,
+        ::Prefs,
+    )
+
     // flatMapLatest swaps to the new day's query whenever `today` changes.
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<TodayUiState> = combine(
         today.flatMapLatest { drinkRepository.drinksOn(it) },
-        settingsRepository.dailyGoalMl,
-        settingsRepository.unit,
-        settingsRepository.reminderSettings,
+        prefs,
         minuteTicks,
-    ) { drinks, goalMl, unit, reminders, now ->
-        val state = TodayUiState(drinks, goalMl, unit)
-        state.copy(paceTargetMl = paceTargetIfBehind(now, reminders, goalMl, state.totalMl, unit))
+    ) { drinks, p, now ->
+        val state = TodayUiState(drinks, p.goalMl, p.unit, quickAddMl = p.quickAddMl, timeFormat = p.timeFormat)
+        state.copy(paceTargetMl = paceTargetIfBehind(now, p.reminders, p.goalMl, state.totalMl, p.unit))
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayUiState())
 

@@ -30,6 +30,13 @@ class SettingsRepository(private val context: Context) {
 
     val widgetButtons: Flow<WidgetButtons> = context.dataStore.data.map(::widgetButtonsOf)
 
+    /** The quick-add buttons on Today, in ml, smallest first. */
+    val quickAddMl: Flow<List<Int>> = context.dataStore.data.map(::quickAddOf)
+
+    val timeFormat: Flow<TimeFormat> = context.dataStore.data.map { prefs ->
+        prefs[TIME_FORMAT]?.let { name -> TimeFormat.entries.firstOrNull { it.name == name } } ?: TimeFormat.SYSTEM
+    }
+
     val reminderSettings: Flow<ReminderSettings> = context.dataStore.data.map { prefs ->
         val defaults = ReminderSettings()
         ReminderSettings(
@@ -39,7 +46,7 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
-    /** Switches units, rounding the goal to a tidy amount and resetting the widget buttons. */
+    /** Switches units, rounding the goal to a tidy amount and resetting the widget and quick-add buttons. */
     suspend fun setUnit(unit: VolumeUnit) {
         context.dataStore.edit { prefs ->
             val goalMl = goalMlOf(prefs)
@@ -47,7 +54,17 @@ class SettingsRepository(private val context: Context) {
             prefs[DAILY_GOAL_ML] = unit.roundGoal(goalMl)
             prefs[WIDGET_FIRST_ML] = unit.defaultWidgetButtonsMl.firstMl
             prefs[WIDGET_SECOND_ML] = unit.defaultWidgetButtonsMl.secondMl
+            prefs.remove(QUICK_ADD_ML)
         }
+    }
+
+    /** Changes the quick-add buttons in one step, so quick taps can't undo each other. */
+    suspend fun updateQuickAddMl(transform: (List<Int>) -> List<Int>) {
+        context.dataStore.edit { it[QUICK_ADD_ML] = QuickAdd.encode(transform(quickAddOf(it))) }
+    }
+
+    suspend fun setTimeFormat(format: TimeFormat) {
+        context.dataStore.edit { it[TIME_FORMAT] = format.name }
     }
 
     suspend fun setDailyGoalMl(ml: Int) {
@@ -94,11 +111,16 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
+    private fun quickAddOf(prefs: Preferences): List<Int> =
+        QuickAdd.decode(prefs[QUICK_ADD_ML]) ?: QuickAdd.defaultsMl(unitOf(prefs))
+
     private companion object {
         val UNIT = stringPreferencesKey("unit")
         val DAILY_GOAL_ML = intPreferencesKey("daily_goal_ml")
         val WIDGET_FIRST_ML = intPreferencesKey("widget_first_ml")
         val WIDGET_SECOND_ML = intPreferencesKey("widget_second_ml")
+        val QUICK_ADD_ML = stringPreferencesKey("quick_add_ml")
+        val TIME_FORMAT = stringPreferencesKey("time_format")
         val LEGACY_GOAL_OZ = intPreferencesKey("daily_goal_oz")
         val LEGACY_WIDGET_FIRST_OZ = intPreferencesKey("widget_first_oz")
         val LEGACY_WIDGET_SECOND_OZ = intPreferencesKey("widget_second_oz")
