@@ -7,6 +7,7 @@ import dev.ericferguson.watertracker.data.DrinkRepository
 import dev.ericferguson.watertracker.data.SettingsRepository
 import dev.ericferguson.watertracker.data.WaterDatabase
 import dev.ericferguson.watertracker.reminders.ReminderManager
+import dev.ericferguson.watertracker.widget.MidnightRefresh
 import dev.ericferguson.watertracker.widget.launchWidgetUpdates
 import dev.ericferguson.watertracker.widget.publishWidgetPreviewsIfNeeded
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,8 @@ class WaterTrackerApp : Application() {
         // Force-stopping the app clears its alarms, so make sure one is set whenever the app starts.
         appScope.launch { reminderManager.reschedule() }
         appScope.launchWidgetUpdates(this, database, settingsRepository)
+        // Like the reminder alarm, a force-stop clears this, so set it whenever the app starts.
+        MidnightRefresh.schedule(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             // Previews show your unit, so republish when it changes (and once per app version).
             appScope.launch {

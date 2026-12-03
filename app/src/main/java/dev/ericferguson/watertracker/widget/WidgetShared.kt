@@ -59,7 +59,7 @@ internal data class WidgetState(val totalMl: Int, val goalMl: Int, val buttons: 
  * Glance keeps a session running for a short while after a widget is shown or tapped. During a
  * session, updates recompose the existing content rather than calling provideGlance again, so
  * the content collects live data. Outside a session, WidgetUpdater starts a new one on every
- * change, and the system refreshes widgets every 30 minutes to catch the new day.
+ * change, and MidnightRefresh starts one just after midnight to catch the new day.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun GlanceAppWidget.provideWaterContent(
@@ -102,13 +102,20 @@ internal suspend fun GlanceAppWidget.provideWaterPreview(
 
 private val WidgetColors = ColorProviders(light = LightColors, dark = DarkColors)
 
-/** Today's date, emitted again at each local midnight. */
+/**
+ * Today's date, emitted again at each local midnight. delay() stops counting while the phone is
+ * in deep sleep, so wait at most a minute at a time and check the wall clock again.
+ */
 private fun currentDay(): Flow<LocalDate> = flow {
+    var shown: LocalDate? = null
     while (true) {
         val today = LocalDate.now()
-        emit(today)
+        if (today != shown) {
+            emit(today)
+            shown = today
+        }
         val nextMidnight = today.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        delay((nextMidnight - System.currentTimeMillis()).coerceAtLeast(1_000))
+        delay((nextMidnight - System.currentTimeMillis()).coerceIn(1_000, 60_000))
     }
 }
 

@@ -7,16 +7,17 @@ It has no ads, no account and no internet access. Your data stays on your phone 
 ## Features
 
 - **Ounces or milliliters:** pick a unit in Settings. It defaults to oz in the US and ml elsewhere.
-- One-tap logging (8, 12, 16 or 20 oz, or 250, 350, 500 or 750 ml), plus a custom amount
+- **One-tap logging** with 2 to 5 quick-add buttons you set in **Settings → Quick-add buttons** (8, 12, 16 and 20 oz, or 250, 350, 500 and 750 ml to start), plus a custom amount. Switching units resets them to that unit's defaults.
 - Daily goal (64 oz or 2000 ml by default, change it in Settings) with a progress ring
 - Undo from the snackbar, or remove any entry from today's list
 - **Goal celebration:** when a drink takes you over your goal, the ring bounces, droplets splash out and the phone gives a short buzz
-- Today's total resets automatically at local midnight, and daylight-saving days are handled correctly
+- Today's total resets automatically at local midnight, on the widgets as well as in the app, and daylight-saving days are handled correctly
 - **History tab:** a 7-day or 30-day bar chart with a goal line, your daily average, how many days you met your goal, and a total for each day
-- **Home-screen widgets:** a 4×1 **Progress bar** and a 1×2 **Water glass** that fills up as you drink, each with two quick-add buttons. You set the amounts in Settings (8 and 16 oz to start).
+- **Home-screen widgets:** a 4×1 **Progress bar** (which also works on the lock screen) and a 1×2 **Water glass** that fills up as you drink, each with two quick-add buttons. You set the amounts in **Settings → Widget** (8 and 16 oz to start).
 - **CSV export and import:** save all your drinks to a file, or merge them back in (for example on a new phone). Drinks already in the app are skipped.
 - **Behind-pace marker:** when you're behind, a notch on Today's ring marks where you should be, with a line like "Aim for 44 oz by now · 12 oz behind"
 - **Pace reminders:** a notification when you fall behind (see [How reminders work](#how-reminders-work))
+- **Time format:** System default (follows the phone's 12/24-hour switch), 12-hour or 24-hour, used for the drink log, wake-up and bedtime, and reminder times
 - Light and dark themes
 
 ### Roadmap
@@ -26,7 +27,7 @@ It has no ads, no account and no internet access. Your data stays on your phone 
 - [x] Goal-reached celebration
 - [ ] Log a drink at a different time, for drinks you forgot to log when you had them
 - [x] Home-screen widget with today's progress and quick-add buttons
-- [ ] Custom quick-add amounts, to match your own glasses and bottles
+- [x] Custom quick-add amounts, to match your own glasses and bottles
 - [x] Ounces or milliliters
 - [x] CSV export and import
 - [ ] Write drinks to [Health Connect](https://developer.android.com/health-and-fitness/guides/health-connect) and see whether Garmin Connect picks them up (on hold)
@@ -52,14 +53,22 @@ Behind the scenes there's one `AlarmManager` alarm at a time, set for the next c
 
 Long-press your home screen, tap **Widgets**, and find **Water Tracker**. There are two:
 
-- **Progress bar (4×1):** today's total and a progress bar, with the buttons to the right.
+- **Progress bar (4×1):** today's total and a progress bar, with the buttons to the right. It resizes both ways and can go on the lock screen, which places widgets at about 4×3. At two rows or more it switches to a stacked layout, with larger buttons under the bar, instead of stretching the one-row strip.
 - **Water glass (1×2):** today's total as a fraction ("48/80 oz") above a glass that fills from the bottom, with the buttons underneath. The glass takes whatever height is left, so nothing gets cut off at large text sizes. Very short widgets use smaller buttons, side by side when they fit. Stretch it taller for a bigger glass.
 
 Both use the same two button amounts, which you change in **Settings → Widget**.
 
 **Previews in the widget picker.** Each widget has a static preview layout with sample numbers (`res/layout/widget_preview_*.xml`), so the picker shows what the widget looks like instead of the app icon. On Android 15+, the app also publishes generated previews using your own goal, unit and buttons (`WidgetPreviews.kt`). It does this once per app version and whenever you switch units, because Android rate-limits it. Launchers don't always pick up a newly published preview until that widget has been placed at least once, which is why the static fallback exists.
 
-The widgets update as soon as you log a drink from the widget or the app. It resets for a new day at the next system refresh, which happens every 30 minutes, or sooner if you open the app.
+The widgets update as soon as you log a drink from the widget or the app.
+
+**Resetting at midnight.** Android's own widget refresh (`updatePeriodMillis`, every 30 minutes) is still set, but it isn't enough on its own: its alarm doesn't wake the phone, and battery saving can hold it for hours. So `MidnightRefresh` keeps one alarm set for just after local midnight (within a 5-minute window, so it needs no special permission). When it fires, both widgets refresh and the next night's alarm is set. Like the reminder alarm, it's set again after a reboot, an app update, a clock or time-zone change, and every time the app starts, and those events refresh the widgets too. While a widget is open and updating live, it also checks the date at least once a minute.
+
+To see the scheduled alarm:
+
+```bash
+adb shell dumpsys alarm | grep -A2 MIDNIGHT_REFRESH
+```
 
 ## Tech stack
 
@@ -75,12 +84,12 @@ The widgets update as soon as you log a drink from the widget or the app. It res
 
 ## Architecture
 
-The app has a single screen and a small, layered structure. It doesn't use a DI framework; `WaterTrackerApp` creates the shared objects lazily.
+The app has two tabs (Today and History) plus Settings, and a small, layered structure. It doesn't use a DI framework; `WaterTrackerApp` creates the shared objects lazily.
 
 ```
 app/src/main/java/dev/ericferguson/watertracker/
 ├── MainActivity.kt          Hosts the Compose UI
-├── WaterTrackerApp.kt       Application class: repositories, notification channel, reschedule on start
+├── WaterTrackerApp.kt       Application class: repositories, notification channel, alarms set on start
 ├── data/
 │   ├── Drink.kt             Room entity: id, amountMl, timestampMillis
 │   ├── VolumeUnit.kt        oz/ml: conversion, formatting, quick-add amounts and input ranges
@@ -91,7 +100,9 @@ app/src/main/java/dev/ericferguson/watertracker/
 │   ├── DailyTotal.kt        Groups drinks into per-day totals, filling in 0 for empty days
 │   ├── DrinkCsv.kt          CSV format for export/import, plus duplicate detection
 │   ├── DrinkBackup.kt       Reads and writes CSV files chosen with the system file picker
-│   └── SettingsRepository.kt  Unit, goal, reminder and widget settings, stored in DataStore
+│   ├── QuickAdd.kt          Today's 2–5 quick-add buttons: storage format and add/edit/remove rules
+│   ├── TimeFormat.kt        System default / 12-hour / 24-hour setting
+│   └── SettingsRepository.kt  Unit, time format, goal, quick-add, reminder and widget settings, stored in DataStore
 ├── reminders/
 │   ├── Pace.kt              Target-by-now math and the 10%-behind rule
 │   ├── ReminderSchedule.kt  Check times and the next check after a given time
@@ -99,11 +110,12 @@ app/src/main/java/dev/ericferguson/watertracker/
 │   └── ReminderReceiver.kt  Handles the alarm, boot, app update and time changes
 ├── widget/
 │   ├── WidgetShared.kt      Live data, colors and the quick-add button shared by both widgets
-│   ├── WaterWidget.kt       4x1 "Progress bar" widget; tap the text to open the app
+│   ├── WaterWidget.kt       4x1 "Progress bar" widget, stacked when tall; tap the text to open the app
 │   ├── GlassWidget.kt       1x2 "Water glass" widget, laid out from its actual size
 │   ├── WidgetPreviews.kt    Publishes generated widget-picker previews (Android 15+)
 │   ├── AddDrinkAction.kt    Logs a drink when a widget button is tapped
-│   └── WidgetUpdater.kt     Refreshes both widgets when drinks or settings change
+│   ├── WidgetUpdater.kt     Refreshes both widgets when drinks or settings change
+│   └── MidnightRefresh.kt   Alarm and receiver that refresh both widgets just after midnight
 └── ui/
     ├── AppRoot.kt           Bottom navigation between the Today and History tabs
     ├── TodayViewModel.kt    Combines today's drinks with the goal into a single StateFlow<TodayUiState>
@@ -111,8 +123,9 @@ app/src/main/java/dev/ericferguson/watertracker/
     ├── HistoryViewModel.kt  Daily totals for the selected period, plus the average and goal-met stats
     ├── HistoryScreen.kt     Period toggle, stat cards, Canvas bar chart and day list
     ├── SettingsViewModel.kt Saves settings, then reschedules the alarm
-    ├── SettingsScreen.kt    Units, goal, reminders, wake/bed times, widget buttons, export/import
-    ├── AmountDialog.kt      Number-of-ounces dialog shared by Today and Settings
+    ├── SettingsScreen.kt    Units, time format, goal, quick-add buttons, reminders, wake/bed times, widget buttons, export/import
+    ├── TimeFormatting.kt    Time formatter for the chosen time format and the phone's language
+    ├── AmountDialog.kt      Amount dialog (in your unit) for custom drinks, the goal and buttons
     ├── GoalCelebration.kt   Ring bounce and droplet splash when you reach your goal
     └── theme/Theme.kt       Water-blue Material 3 color scheme
 ```
@@ -244,6 +257,10 @@ Unit tests are in `app/src/test`:
 - `HistoryUiStateTest` checks the average (which leaves out today and days with nothing logged) and the goal-met count.
 - `PaceTest` checks the pace target, the 10% threshold, and staying quiet outside waking hours or after reaching the goal.
 - `ReminderScheduleTest` checks the check times, the next check across midnight, and waking-hours validation.
+- `QuickAddTest` checks saving and reading the quick-add buttons, falling back to defaults on bad data, keeping them sorted, and the 2–5 button limits.
+- `TimeFormatTest` checks which clock each time format setting uses.
+- `GlassTextFitTest` checks that the glass widget's fraction shrinks to fit large text, but never below a minimum size.
+- `MidnightRefreshTest` checks the next-midnight time for the widget reset, including on a daylight-saving day.
 
 ### Testing reminders
 
